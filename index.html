@@ -509,7 +509,10 @@ body.connected .file-out { display: inline-block; }
   .stats-panel { display: none; background: none; box-shadow: none; padding: 8px 0; margin: 0; gap: 22px; }
   body.mstats .stats-panel { display: flex; }
   body.mstats .shows-panel { display: none; }
-  .stats-rings { width: 100%; justify-content: space-between; gap: 12px; }
+  .stats-rings { width: 100%; justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
+  .stats-rings .stat-ring { width: 76px; height: 76px; }          /* 四個圓圈（影集、短劇、電影、已觀看）排成一行 */
+  .stats-rings .stat-ring-inner { width: 58px; height: 58px; }
+  .stats-rings .stat-ring-pct { font-size: 15px; }
   .stats-genres { min-width: 0; }
 
   /* 美食地圖：地圖／列表用底部分頁切換 */
@@ -1637,6 +1640,7 @@ label.iv-pk { cursor: pointer; justify-content: flex-start; }
         <div class="show-subtabs">
           <button class="tool-btn" id="statsToggle" title="顯示/隱藏統計儀表板">📊 統計</button>
           <button class="show-subtab active" data-sub="series">影集</button>
+          <button class="show-subtab" data-sub="short">短劇</button>
           <button class="show-subtab" data-sub="movie">電影</button>
           <button class="show-subtab" data-sub="watched">已觀看</button>
           <div class="view-switch" id="viewSwitch" title="切換圖塊 / 清單呈現">
@@ -1719,11 +1723,11 @@ label.iv-pk { cursor: pointer; justify-content: flex-start; }
 <script>
 let handle = null, sections = [], tasks = {}, saving = false, saveT = null;
 let notesList = [];
-let shows = { series: [], movie: [], watched: [] };
+let shows = { series: [], short: [], movie: [], watched: [] };
 let activeAppTab = 'todo', activeShowTab = 'series';
 const GENRES = ['臺灣','韓國','美國','日本','中國','其他'];
 const GENRE_MIGRATE = {'台劇':'臺灣','韓劇':'韓國','美劇':'美國','日劇':'日本','陸劇':'中國'};
-let showFilter = { series:{year:'',genre:'',q:'',wdate:''}, movie:{year:'',genre:'',q:'',wdate:''}, watched:{year:'',genre:'',q:'',wdate:''} };
+let showFilter = { series:{year:'',genre:'',q:'',wdate:''}, short:{year:'',genre:'',q:'',wdate:''}, movie:{year:'',genre:'',q:'',wdate:''}, watched:{year:'',genre:'',q:'',wdate:''} };
 let selectMode=false, selectedItems=new Set(), selectAnchor=null;
 let showViewMode = localStorage.getItem('shows-view') || 'grid';
 const showFold=(()=>{ try{ return JSON.parse(localStorage.getItem('shows-fold')||'{}')||{}; }catch(e){ return {}; } })();   // 每個頁籤各自記住哪些區塊收起來
@@ -2242,16 +2246,17 @@ const SEED_WATCHED=[];
 function seedShows(){
   shows={
     series: SEED_SERIES.map(t=>({title:t,note:'',poster:'',type:'series',year:'',genre:'',banner:'',cast:'',watchedDate:''})),
+    short: [],
     movie: SEED_MOVIES.map(t=>({title:t,note:'',poster:'',type:'movie',year:'',genre:'',banner:'',cast:'',watchedDate:''})),
     watched: SEED_WATCHED.map(t=>({title:t,note:'',poster:'',type:'',year:'',genre:'',banner:'',cast:'',watchedDate:''}))
   };
 }
 
 function parseShows(md){
-  const out={series:[],movie:[],watched:[]};
+  const out={series:[],short:[],movie:[],watched:[]};
   let cur=null;
   md.split(/\r?\n/).forEach(line=>{
-    const h=line.match(/^##\s+(series|movie|watched)\s*$/);
+    const h=line.match(/^##\s+(series|short|movie|watched)\s*$/);
     if(h){ cur=h[1]; return; }
     const m=line.match(/^-\s+(.*)$/);
     if(cur&&m){
@@ -2274,12 +2279,14 @@ function serializeShows(){
     return '- '+parts.join(' :: ')+'\n';
   };
   md+='\n## series\n'; shows.series.forEach(t=>{ md+=line(t); });
+  if(shows.short.length){ md+='\n## short\n'; shows.short.forEach(t=>{ md+=line(t); }); }   // 沒有短劇時不寫這段，檔案和舊版完全一樣
   md+='\n## movie\n'; shows.movie.forEach(t=>{ md+=line(t); });
   md+='\n## watched\n'; shows.watched.forEach(t=>{ md+=line(t); });
   return md.trimEnd()+'\n';
 }
 
-function showLabel(t){ return t==='series'?'影集':(t==='movie'?'電影':''); }
+const SHOW_LABELS={series:'影集',short:'短劇',movie:'電影'};
+function showLabel(t){ return SHOW_LABELS[t]||''; }
 
 function fuzzyMatch(query, text){
   if(!query) return true;
@@ -2311,13 +2318,14 @@ function matchShow(item, f){
 }
 
 function renderStats(){
-  const s=shows.series.length, m=shows.movie.length, w=shows.watched.length;
-  const total=s+m+w;
+  const s=shows.series.length, sh=shows.short.length, m=shows.movie.length, w=shows.watched.length;
+  const total=s+sh+m+w;
   const pct=n=> total ? Math.round(n/total*100) : 0;
 
   const ringsEl=$('statsRings'); ringsEl.innerHTML='';
   [
     {label:'影集', count:s, color:(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#B5532F')},
+    {label:'短劇', count:sh, color:'#c9902b'},
     {label:'電影', count:m, color:'#5aa9e6'},
     {label:'已觀看', count:w, color:'#7bc67e'}
   ].forEach(d=>{
@@ -2342,7 +2350,7 @@ function renderStats(){
   const head=document.createElement('div'); head.className='stats-genres-head';
   const title=document.createElement('div'); title.className='stats-genres-title'; title.textContent='類型累積';
   const scopeWrap=document.createElement('div'); scopeWrap.className='stats-genre-scope';
-  [['series','影集'],['movie','電影'],['watched','已觀看'],['all','總共']].forEach(([key,label])=>{
+  [['series','影集'],['short','短劇'],['movie','電影'],['watched','已觀看'],['all','總共']].forEach(([key,label])=>{
     const b=document.createElement('button'); b.textContent=label; b.className=statsGenreScope===key?'active':'';
     b.onclick=()=>{ statsGenreScope=key; localStorage.setItem('stats-genre-scope',key); renderStats(); };
     scopeWrap.appendChild(b);
@@ -2353,7 +2361,7 @@ function renderStats(){
   const genreCounts={};
   GENRES.forEach(g=>genreCounts[g]=0);
   genreCounts['未分類']=0;
-  const sourceList = statsGenreScope==='all' ? [...shows.series, ...shows.movie, ...shows.watched] : shows[statsGenreScope];
+  const sourceList = statsGenreScope==='all' ? [...shows.series, ...shows.short, ...shows.movie, ...shows.watched] : (shows[statsGenreScope]||[]);
   sourceList.forEach(it=>{
     const g = it.genre && GENRES.includes(it.genre) ? it.genre : '未分類';
     genreCounts[g]++;
@@ -2486,8 +2494,9 @@ function showActions(item, list, rowMode){
   const actions=document.createElement('div'); actions.className = rowMode ? 'row-actions' : 'show-actions';
   if(activeShowTab==='watched'){
     const b1=document.createElement('button'); b1.className='show-btn'; b1.textContent='← 影集'; b1.onclick=e=>{ e.stopPropagation(); moveBack(item,list,'series'); };
+    const b3=document.createElement('button'); b3.className='show-btn'; b3.textContent='← 短劇'; b3.onclick=e=>{ e.stopPropagation(); moveBack(item,list,'short'); };
     const b2=document.createElement('button'); b2.className='show-btn'; b2.textContent='← 電影'; b2.onclick=e=>{ e.stopPropagation(); moveBack(item,list,'movie'); };
-    actions.append(b1,b2);
+    actions.append(b1,b3,b2);
   } else {
     const mv=document.createElement('button'); mv.className='show-btn primary'; if(isUpcoming(item)){ mv.textContent='▶ 已開播'; mv.title='已經開播了：移到上方一般清單'; mv.onclick=e=>{ e.stopPropagation(); markAired(item,list); }; }
     else { mv.textContent='✓ 已看過'; mv.onclick=e=>{ e.stopPropagation(); moveToWatched(item,list,activeShowTab); }; }
@@ -2694,6 +2703,7 @@ function openShowModal(item){
         const lst=shows[activeShowTab];
         if(activeShowTab==='watched'){
           mk('← 影集',()=>{ close(); moveBack(item,lst,'series'); });
+          mk('← 短劇',()=>{ close(); moveBack(item,lst,'short'); });
           mk('← 電影',()=>{ close(); moveBack(item,lst,'movie'); });
         } else mk('✓ 已看過',()=>{ close(); moveToWatched(item,lst,activeShowTab); },'primary');
         mk('刪除',()=>{ if(!confirm('刪除「'+item.title+'」？')) return; const i=lst.indexOf(item); if(i>-1) lst.splice(i,1); close(); queueSave(); renderShows(); });
@@ -2801,7 +2811,7 @@ function openAddModal(){
   const x=document.createElement('button'); x.className='smodal-close'; x.textContent='×'; x.onclick=close;
   const banner=smodalBanner(draft,true,()=>{ /* 圖片存在 draft，確認新增時一併寫入 */ });
   const body=document.createElement('div'); body.className='smodal-body';
-  const ti=document.createElement('input'); ti.className='smodal-in'; ti.placeholder=activeShowTab==='series'?'影集名稱':'電影名稱';
+  const ti=document.createElement('input'); ti.className='smodal-in'; ti.placeholder=(SHOW_LABELS[activeShowTab]||'影集')+'名稱';
   const yi=document.createElement('input'); yi.className='smodal-in'; yi.placeholder='例如 2024';
   const gs=buildGenreSelect('');
   const af=airDateField('');
@@ -2836,7 +2846,7 @@ function openAddModal(){
 function exportExcel(){
   const rows=[['清單','名稱','年分','類型','主要演員','加入已觀看日期','備註','原始分類','卡片圖片網址','橫幅圖片網址','開播日']];
   const push=(label,list)=>list.forEach(it=>rows.push([label, it.title, it.year||'', it.genre||'', it.cast||'', it.watchedDate||'', it.note||'', showLabel(it.type)||'', it.poster||'', it.banner||'', it.airDate||'']));
-  push('影集',shows.series); push('電影',shows.movie); push('已觀看',shows.watched);
+  push('影集',shows.series); push('短劇',shows.short); push('電影',shows.movie); push('已觀看',shows.watched);
   const csv=rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');
@@ -2878,8 +2888,8 @@ function importCSV(text){
   const iYear=col('年分'), iGenre=col('類型'), iCast=col('主要演員'), iDate=col('加入已觀看日期'), iNote=col('備註'), iOrig=col('原始分類');
   let iPoster=col('卡片圖片網址'); if(iPoster<0) iPoster=col('海報網址'); // 相容最早版本的匯出
   const iBanner=col('橫幅圖片網址'), iAir=col('開播日');
-  const LIST_MAP={'影集':'series','電影':'movie','已觀看':'watched'};
-  const TYPE_MAP={'影集':'series','電影':'movie'};
+  const LIST_MAP={'影集':'series','短劇':'short','電影':'movie','已觀看':'watched'};
+  const TYPE_MAP={'影集':'series','短劇':'short','電影':'movie'};
   const existingByKey={};
   Object.keys(shows).forEach(k=>{
     existingByKey[k]=new Map();
@@ -2887,8 +2897,8 @@ function importCSV(text){
   });
   // 依 CSV 的列順序重建每個清單：既有項目照 CSV 出現的位置歸位、新項目就插在該位置，
   // CSV 完全沒提到的既有項目維持原本相對順序、接在最後面（不會被匯入動作刪掉）
-  const resultByKey={ series:[], movie:[], watched:[] };
-  const usedByKey={ series:new Set(), movie:new Set(), watched:new Set() };
+  const resultByKey={ series:[], short:[], movie:[], watched:[] };
+  const usedByKey={ series:new Set(), short:new Set(), movie:new Set(), watched:new Set() };
   let added=0, merged=0, skipped=0, bad=0;
   const get=(r,i)=> i>=0&&r[i]!==undefined ? r[i].trim() : '';
   rows.slice(1).forEach(r=>{
@@ -3411,7 +3421,9 @@ function serializeMemos(){
 //   - 10:30 :: 抵達馬公機場 :: 交通 :: 5200 :: 來回機票
 const TRIP_DEFAULT_CATS=[{name:'交通',color:'#3D6E8F'},{name:'住宿',color:'#B5532F'},{name:'餐飲',color:'#C9902B'},{name:'體驗',color:'#5E8A55'},{name:'其他',color:'#8F8579'}];
 let trips=[];
-const numOrNull=s=>{ const n=parseInt(String(s==null?'':s).replace(/[^\d-]/g,''),10); return isNaN(n)?null:n; };
+// 金額欄位：接受「1200」「1,200」「NT$1,200」「1200 元」，其他看不懂的內容一律當成空白
+// （以前會把所有非數字字元刪掉再解析，例如座標「23.57,119.55」會變成一個超大的數字，而且每存一次就變一次）
+const numOrNull=s=>{ const t=String(s==null?'':s).replace(/[,\s]/g,'').replace(/^(NT\$|\$)/i,'').replace(/元$/,''); return /^-?\d+(\.\d+)?$/.test(t)&&Math.abs(+t)<1e12 ? Math.round(+t) : null; };
 function parseKV(s){ const o={}; String(s||'').split(' | ').forEach(p=>{ const i=p.lastIndexOf('='); if(i>0){ const k=p.slice(0,i).trim(), v=p.slice(i+1).trim(); if(k) o[k]=v; } }); return o; }
 function parseTrips(md){
   const out=[]; if(!md) return out;
@@ -3519,7 +3531,7 @@ const LS_CID='dash-google-client-id', LS_MODE='dash-storage-mode', LS_FID='dash-
 const FS_OK=!!window.showOpenFilePicker;
 let mode=null, resave=false, syncFail=false, pulling=false;
 let dataReady=false;       // 檔案完整載入後才是 true；還沒載入成功之前一律不存檔（避免用空白／不完整的內容覆蓋檔案）
-const APP_VERSION='2026-12-07.2';
+const APP_VERSION='2026-12-07.3';
 const drive={token:null,exp:0,client:null,fileId:null,version:null,md5:null,tokenP:null,pending:null,lastText:null};
 /* 同步紀錄:留在這個瀏覽器,出問題時點「儲存位置」(電腦)或選單裡的同步狀態(手機)可以看 */
 const LS_LOG='dash-sync-log';
@@ -4438,14 +4450,14 @@ function renderMemos(){
 
 /* ---------- 手機版：抽屜選單 + 底部分頁列 ---------- */
 const TB_ICON = {
-  list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6.5h9M11 12h9M11 17.5h9"/><path d="M3.8 6.4l1.5 1.5 2.7-3"/><path d="M3.8 11.9l1.5 1.5 2.7-3"/><rect x="3.9" y="15.5" width="4.1" height="4.1" rx="1"/></svg>', notes:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/></svg>', series:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>', movie:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>', watched:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>', stats:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>', map:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.2s-6.6-5.5-6.6-11.2a6.6 6.6 0 0113.2 0c0 5.7-6.6 11.2-6.6 11.2z"/><circle cx="12" cy="10" r="2.3"/></svg>', flist:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>'
+  list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 6.5h9M11 12h9M11 17.5h9"/><path d="M3.8 6.4l1.5 1.5 2.7-3"/><path d="M3.8 11.9l1.5 1.5 2.7-3"/><rect x="3.9" y="15.5" width="4.1" height="4.1" rx="1"/></svg>', notes:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/></svg>', series:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>', short:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 9.2v5.6l4.4-2.8z"/></svg>', movie:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>', watched:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>', stats:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>', map:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.2s-6.6-5.5-6.6-11.2a6.6 6.6 0 0113.2 0c0 5.7-6.6 11.2-6.6 11.2z"/><circle cx="12" cy="10" r="2.3"/></svg>', flist:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>'
 };
 function tabbarDef(){
   if(activeAppTab==='memo') return [];
   if(activeAppTab==='travel') return [{id:'trips',label:'旅程',icon:'trip'},{id:'places',label:'地點',icon:'place'}];
   if(activeAppTab==='invest') return [{id:'overview',label:'總覽',icon:'iv_overview'},{id:'holdings',label:'持股',icon:'iv_holdings'},{id:'perf',label:'績效',icon:'iv_perf'},{id:'rebal',label:'再平衡',icon:'iv_rebal'},{id:'more',label:'更多',icon:'iv_more'}];
   if(activeAppTab==='todo') return [{id:'list',label:'清單',icon:'list'},{id:'notes',label:'便利貼',icon:'notes'}];
-  if(activeAppTab==='shows') return [{id:'series',label:'影集',icon:'series'},{id:'movie',label:'電影',icon:'movie'},{id:'watched',label:'已觀看',icon:'watched'},{id:'stats',label:'統計',icon:'stats'}];
+  if(activeAppTab==='shows') return [{id:'series',label:'影集',icon:'series'},{id:'short',label:'短劇',icon:'short'},{id:'movie',label:'電影',icon:'movie'},{id:'watched',label:'已觀看',icon:'watched'},{id:'stats',label:'統計',icon:'stats'}];
   return [{id:'map',label:'地圖',icon:'map'},{id:'list',label:'列表',icon:'flist'}];
 }
 function tbIsOn(id){
