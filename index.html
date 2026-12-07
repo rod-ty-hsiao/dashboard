@@ -3519,7 +3519,7 @@ const LS_CID='dash-google-client-id', LS_MODE='dash-storage-mode', LS_FID='dash-
 const FS_OK=!!window.showOpenFilePicker;
 let mode=null, resave=false, syncFail=false, pulling=false;
 let dataReady=false;       // 檔案完整載入後才是 true；還沒載入成功之前一律不存檔（避免用空白／不完整的內容覆蓋檔案）
-const APP_VERSION='2026-12-07.1';
+const APP_VERSION='2026-12-07.2';
 const drive={token:null,exp:0,client:null,fileId:null,version:null,md5:null,tokenP:null,pending:null,lastText:null};
 /* 同步紀錄:留在這個瀏覽器,出問題時點「儲存位置」(電腦)或選單裡的同步狀態(手機)可以看 */
 const LS_LOG='dash-sync-log';
@@ -5698,12 +5698,16 @@ function ivTrend(pids,opts){
 
 /* ---------- 再平衡 ---------- */
 function ivManualPriceTwd(pid){ const p=ivProd(pid), px=ivLatestPrice(pid); if(!px) return null; const fx=ivIsUSD(p)?ivFxLatest():1; return fx?px.v*fx:null; }
-function ivRebalRows(){
+// 已結清＝曾經有交易、目前已全部賣出／贖回。目標清單與定期定額計畫是使用者自己設定的，不會自動刪掉，
+// 但已結清又是 0% 的目標不再出現在缺口、試算、偏離圖；其餘情況則標示出來並提供一鍵處理。
+const ivIsClosed=pid=>ivHolding(pid).status==='closed';
+const ivClosedChip='<span class="iv-chip warn">已結清</span>';
+function ivRebalRows(all){
   const T=iv.targets; const rows=T.items.map(it=>{
-    const h=ivHolding(it.pid); const held=h.status==='held';
-    return { it, h, p:h.p, held, price:h.priceTwd, value:held?h.value:0, pct:+it.pct||0 };
-  });
-  return rows;
+    const h=ivHolding(it.pid); const held=h.status==='held', closed=h.status==='closed';
+    return { it, h, p:h.p, held, closed, price:h.priceTwd, value:held?h.value:0, pct:+it.pct||0 };
+  }).filter(r=>r.p);
+  return all ? rows : rows.filter(r=>!(r.closed && r.pct===0));      // 已結清且目標 0%：不需要再補，不列入計算
 }
 function ivSharesText(p,gap,price){
   if(!(gap>0)||!(price>0)) return '';
@@ -5989,7 +5993,7 @@ function ivDonut(segs,top,sub){
 /* ---------- 資產配置明細（點圓餅圖 → 從下方滑出的抽屜）---------- */
 function ivAllocSheet(){
   const S=ivSummary(); const tot=S.assets||0;
-  const tg=new Map(iv.targets.items.filter(t=>ivProd(t.pid)).map(t=>[t.pid,+t.pct||0]));
+  const tg=new Map(iv.targets.items.filter(t=>ivProd(t.pid) && !(+t.pct===0 && ivIsClosed(t.pid))).map(t=>[t.pid,+t.pct||0]));
   const rows=[]; S.hs.forEach(h=>{ if(h.status==='held'&&h.value>0) rows.push({p:h.p,v:h.value}); });
   tg.forEach((pct,pid)=>{ if(!rows.some(r=>r.p.id===pid)) rows.push({p:ivProd(pid),v:0}); });
   rows.sort((a,b)=>b.v-a.v);
@@ -6268,7 +6272,7 @@ function ivTxDialog(opts){
 /* ---------- 總覽 ---------- */
 function ivRenderOverview(){
   const S=ivSummary(); const held=S.hs.filter(h=>h.status==='held'&&h.value>0);
-  const tgt=iv.targets.items.map(t=>({t,p:ivProd(t.pid)})).filter(x=>x.p);
+  const tgt=iv.targets.items.map(t=>({t,p:ivProd(t.pid)})).filter(x=>x.p && !(+x.t.pct===0 && ivIsClosed(x.p.id)));
   const legendIds=[]; tgt.forEach(x=>legendIds.push(x.p.id)); held.forEach(h=>{ if(!legendIds.includes(h.p.id)) legendIds.push(h.p.id); });
   let h='<div class="iv-g3"><div class="iv-card"><span class="iv-k">總資產</span><span class="v num">NT$ '+ivFmt(S.assets)+'</span><span class="iv-sub">持有中 '+held.length+' 項產品的市值</span></div><div class="iv-card"><span class="iv-k">投入本金</span><span class="v num">NT$ '+ivFmt(S.capital)+'</span><span class="iv-sub">持有中產品的剩餘成本</span></div><div class="iv-card"><span class="iv-k">總收益</span><span class="v num '+ivCls(S.gain)+'">'+(Math.round(S.gain)>0?'+ ':(Math.round(S.gain)<0?'− ':''))+'NT$ '+ivFmt(Math.abs(S.gain))+'</span><span class="iv-sub">未實現'+(S.gainRet!=null?'・報酬率 '+ivFmtPct(S.gainRet):'')+'</span></div></div>';
   const tgtTotal=iv.targets.total||0, pctSum=tgt.reduce((s,x)=>s+(+x.t.pct||0),0);
@@ -6644,21 +6648,27 @@ function ivRbPriceCell(r,i){
   return '<input class="iv-in w110" data-rb="price" data-i="'+i+'" inputmode="decimal" value="'+(tp!=null?ivFmtDec(tp,2).replace(/,/g,''):'')+'" placeholder="現價">'+(tp==null?'<small>'+(r.p.code?'查不到自動報價，請手動輸入':'基金沒有代號，請手動輸入')+'</small>':'');
 }
 function ivRenderRebal(){
-  const T=iv.targets; const rows=ivRebalRows(); const sum=rows.reduce((s,r)=>s+r.pct,0);
+  const T=iv.targets; const allRows=ivRebalRows(true), rows=ivRebalRows(); const sum=allRows.reduce((s,r)=>s+r.pct,0);
+  const closedT=allRows.filter(r=>r.closed);
   let h='<div class="iv-card"><div class="iv-ch"><h2 class="iv-ct">目標設定</h2><span class="iv-chip '+(Math.round(sum*100)===10000?'ok':'warn')+'">比例合計 '+(Math.round(sum*10)/10)+'%</span></div>'
     +'<label class="iv-fl" style="max-width:340px"><span>目標總投入金額（希望總資產達到）</span><span class="iv-row" style="flex-wrap:nowrap"><input class="iv-in" data-rb="total" inputmode="numeric" style="text-align:right" value="'+ivFmt(T.total||0)+'"><span class="iv-sub">元</span></span></label>'
     +'<div class="iv-tw"><table class="iv-tbl"><thead><tr><th class="l">產品</th><th class="l">狀態</th><th>現價（元）</th><th>目標比例（%）</th><th>目標金額</th><th></th></tr></thead><tbody>';
-  rows.forEach((r,i)=>{
-    h+='<tr><td class="l">'+ivPCell(r.p)+'</td><td class="l"><span class="iv-chip '+(r.held?'ok':'info')+'">'+(r.held?'持有中':'未持有')+'</span></td>'
+  allRows.forEach(r=>{ const i=T.items.indexOf(r.it);
+    h+='<tr><td class="l">'+ivPCell(r.p)+'</td><td class="l">'+(r.closed?ivClosedChip:'<span class="iv-chip '+(r.held?'ok':'info')+'">'+(r.held?'持有中':'未持有')+'</span>')+'</td>'
       +'<td>'+ivRbPriceCell(r,i)+'</td>'
       +'<td><input class="iv-in w80" data-rb="pct" data-i="'+i+'" inputmode="decimal" value="'+r.pct+'"></td><td class="mono">'+ivFmt((T.total||0)*r.pct/100)+'</td><td><button type="button" class="iv-ib rm" data-act="rb-del" data-i="'+i+'" aria-label="移除">'+IV_ICO.trash+'</button></td></tr>';
   });
-  if(!rows.length) h+='<tr><td colspan="6" class="iv-empty">還沒有目標產品</td></tr>';
-  h+='</tbody></table></div><div class="iv-row"><button type="button" class="iv-btn ghost sm" data-act="rb-addheld">'+IV_ICO.plus+'從持有中新增</button><button type="button" class="iv-btn ghost sm" data-act="rb-addother">'+IV_ICO.plus+'自行輸入其他產品</button></div><div class="iv-fnote">這裡設定的目標比例，會同步成為「總覽」資產配置右側的目標圓餅圖。</div></div>';
+  if(!allRows.length) h+='<tr><td colspan="6" class="iv-empty">還沒有目標產品</td></tr>';
+  h+='</tbody></table></div><div class="iv-row"><button type="button" class="iv-btn ghost sm" data-act="rb-addheld">'+IV_ICO.plus+'從持有中新增</button><button type="button" class="iv-btn ghost sm" data-act="rb-addother">'+IV_ICO.plus+'自行輸入其他產品</button></div><div class="iv-fnote">這裡設定的目標比例，會同步成為「總覽」資產配置右側的目標圓餅圖。</div>'
+    +(closedT.length?'<div class="iv-infobox">'+closedT.map(r=>esc(r.p.name)).join('、')+' 已全部贖回／賣出，但還在目標清單裡'
+      +(closedT.some(r=>r.pct>0)?'，而且目標比例不是 0%，缺口表會建議你再買進':'（目標 0%，不會出現在缺口與試算）')
+      +'。<div class="iv-row" style="margin-top:8px"><button type="button" class="iv-btn ghost sm" data-act="rb-clean">移除已結清的目標</button>'
+      +(closedT.some(r=>r.pct>0)?'<span class="iv-sub">移除後比例合計會少 '+(Math.round(closedT.reduce((s,r)=>s+r.pct,0)*10)/10)+'%，記得分配給其他產品</span>':'')+'</div></div>':'')
+    +'</div>';
   // 缺口
   h+='<div class="iv-card"><div class="iv-ch"><h2 class="iv-ct">缺口與建議投入</h2><span class="iv-sub">超過目標的產品暫停扣款，其餘用定期定額補足（不提供賣出再平衡）</span></div><div class="iv-tw"><table class="iv-tbl"><thead><tr><th class="l">產品</th><th>現價</th><th>目前市值</th><th>目標金額</th><th>差距</th><th class="l">需買進</th></tr></thead><tbody>';
   rows.forEach(r=>{ const target=(T.total||0)*r.pct/100, gap=target-r.value;
-    h+='<tr><td class="l"><div class="iv-pn">'+ivDot(r.p.color)+esc(r.p.name)+'</div></td><td>'+(r.price!=null?ivFmtDec(r.price,2):'—')+'</td><td>'+ivFmt(r.value)+'</td><td>'+ivFmt(target)+'</td><td class="'+(gap>0?'up':(gap<0?'dn':''))+'">'+ivFmtSigned(gap)+'</td><td class="l" style="white-space:normal;min-width:150px">'+(gap<0?'<span class="iv-chip warn">暫停扣款</span>':(gap>0?(r.price>0?'<b>'+ivSharesText(r.p,gap,r.price)+'</b>':'<span class="iv-sub">缺現價</span>'):'—'))+'</td></tr>'; });
+    h+='<tr><td class="l"><div class="iv-pn">'+ivDot(r.p.color)+esc(r.p.name)+(r.closed?' '+ivClosedChip:'')+'</div></td><td>'+(r.price!=null?ivFmtDec(r.price,2):'—')+'</td><td>'+ivFmt(r.value)+'</td><td>'+ivFmt(target)+'</td><td class="'+(gap>0?'up':(gap<0?'dn':''))+'">'+ivFmtSigned(gap)+'</td><td class="l" style="white-space:normal;min-width:150px">'+(gap<0?'<span class="iv-chip warn">暫停扣款</span>':(gap>0?(r.price>0?'<b>'+ivSharesText(r.p,gap,r.price)+'</b>':'<span class="iv-sub">缺現價</span>'):'—'))+'</td></tr>'; });
   h+=(rows.length?'':'<tr><td colspan="6" class="iv-empty">請先設定目標</td></tr>')+'</tbody></table></div><div class="iv-fnote">單筆委託低於 '+ivFmt(iv.settings.minOrder)+' 元時，手續費會被拉到最低 20 元；金額太小的缺口延到下次一起買。</div></div>';
   // 試算
   const trial=ivRebalTrial(rows); const raised=trial.length&&trial[0].tTarget!==undefined?Math.round(trial.reduce((s,r)=>s+r.tTarget,0)):0; const mode=ivUI.rb.mode;
@@ -6702,11 +6712,14 @@ function ivRenderDca(){
   const today=ivToday(); const D=ivUI.dca; const act=iv.dca.filter(x=>x.status!=='off'); const monthly=act.reduce((s,x)=>s+x.amt,0);
   let h='<div class="iv-card"><div class="iv-ch"><h2 class="iv-ct">計畫列表</h2><div class="iv-row"><button type="button" class="iv-btn ghost sm" data-act="dca-edit">'+(D.plan?'完成':IV_ICO.pen+'編輯')+'</button><button type="button" class="iv-btn ghost sm" data-act="dca-new">'+IV_ICO.plus+'新增計畫</button></div></div><div class="iv-tw"><table class="iv-tbl"><thead><tr><th class="l">產品</th><th>每月金額（元）</th><th>扣款日</th><th>手續費（元）</th><th class="l">狀態</th><th class="l">下次扣款</th><th></th></tr></thead><tbody>';
   iv.dca.forEach((pl,i)=>{ const p=ivProd(pl.pid); if(!p) return;
-    h+='<tr><td class="l"><div class="iv-pn">'+ivDot(p.color)+esc(p.name)+'</div></td>';
+    h+='<tr><td class="l"><div class="iv-pn">'+ivDot(p.color)+esc(p.name)+(ivIsClosed(p.id)?' '+ivClosedChip:'')+'</div></td>';
     if(D.plan) h+='<td><input class="iv-in w110" data-dca="amt" data-id="'+pl.id+'" inputmode="numeric" value="'+pl.amt+'"></td><td><span class="iv-row" style="flex-wrap:nowrap;justify-content:flex-end">每月<input class="iv-in w80" data-dca="day" data-id="'+pl.id+'" inputmode="numeric" value="'+pl.day+'">日</span></td><td><input class="iv-in w80" data-dca="fee" data-id="'+pl.id+'" inputmode="numeric" value="'+(pl.fee!=null?pl.fee:1)+'"></td><td class="l"><select class="iv-in w110" data-dca="status" data-id="'+pl.id+'"><option value="on"'+(pl.status!=='off'?' selected':'')+'>啟用</option><option value="off"'+(pl.status==='off'?' selected':'')+'>暫停</option></select></td>';
     else h+='<td class="mono">'+ivFmt(pl.amt)+'</td><td>每月 '+pl.day+' 日</td><td class="mono">'+(pl.fee!=null?pl.fee:1)+'</td><td class="l"><span class="iv-chip '+(pl.status!=='off'?'ok':'')+'">'+(pl.status!=='off'?'啟用':'暫停')+'</span></td>';
     h+='<td class="l mono">'+(pl.status!=='off'?ivDateShow(ivNextDca(pl.day,today)):'—')+'</td><td style="white-space:nowrap"><button type="button" class="iv-ib" data-act="dca-edit" aria-label="編輯">'+IV_ICO.pen+'</button><button type="button" class="iv-ib rm" data-act="dca-del" data-id="'+pl.id+'" aria-label="刪除計畫">'+IV_ICO.trash+'</button></td></tr>'; });
-  h+=(iv.dca.length?'<tr class="sum"><td class="l">合計（啟用中）</td><td class="mono">'+ivFmt(monthly)+'</td><td colspan="5"></td></tr>':'<tr><td colspan="7" class="iv-empty">還沒有定期定額計畫</td></tr>')+'</tbody></table></div></div>';
+  h+=(iv.dca.length?'<tr class="sum"><td class="l">合計（啟用中）</td><td class="mono">'+ivFmt(monthly)+'</td><td colspan="5"></td></tr>':'<tr><td colspan="7" class="iv-empty">還沒有定期定額計畫</td></tr>')+'</tbody></table></div>';
+  const closedOn=iv.dca.filter(pl=>pl.status!=='off'&&ivProd(pl.pid)&&ivIsClosed(pl.pid));
+  if(closedOn.length) h+='<div class="iv-infobox">'+closedOn.map(pl=>esc(ivProd(pl.pid).name)).join('、')+' 已全部贖回／賣出，但定期定額計畫還是「啟用」，批次新增時會繼續產生買進交易。如果是要重新開始扣款就不用理會。<div class="iv-row" style="margin-top:8px"><button type="button" class="iv-btn ghost sm" data-act="dca-stop-closed">暫停這些計畫</button></div></div>';
+  h+='</div>';
   // 批次新增
   const done=iv.settings.dcaDone||{}; const ym=today.slice(0,7);
   if(!D.batchRows||D.batchYm!==ym) { D.batchRows=ivDcaBatch(today).filter(r=>!done[ym+':'+r.pl.id]); D.batchYm=ym; }
@@ -6907,6 +6920,8 @@ document.addEventListener('click',e=>{
     case 'bench-add': ivBenchDialog(); break;
     case 'rb-mode': ivUI.rb.mode=el.dataset.v; renderInvest(); break;
     case 'rb-del': iv.targets.items.splice(+el.dataset.i,1); queueSave(); renderInvest(); break;
+    case 'rb-clean': { const n=iv.targets.items.filter(t=>ivIsClosed(t.pid)).length; iv.targets.items=iv.targets.items.filter(t=>!ivIsClosed(t.pid)); queueSave(); renderInvest(); toast('已移除 '+n+' 個已結清的目標'); break; }
+    case 'dca-stop-closed': { let n=0; iv.dca.forEach(pl=>{ if(pl.status!=='off'&&ivIsClosed(pl.pid)){ pl.status='off'; n++; } }); ivUI.dca.batchRows=null; queueSave(); renderInvest(); toast('已暫停 '+n+' 個計畫'); break; }
     case 'rb-addheld': { const held=ivAllHoldings().filter(h=>h.status==='held'&&!iv.targets.items.some(t=>t.pid===h.p.id)); if(!held.length){ toast('持有中的產品都已經在目標裡了'); break; }
       uiMenu('從持有中新增',held.map(h=>({label:h.p.name,value:h.p.id}))).then(v=>{ if(!v) return; iv.targets.items.push({pid:v,pct:0}); queueSave(); renderInvest(); }); break; }
     case 'rb-addother': ivRbAddOther(); break;
